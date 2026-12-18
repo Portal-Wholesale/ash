@@ -28,6 +28,9 @@ defmodule Ash.Actions.Read.Calculations do
         opts
       )
 
+    as_of = Ash.Temporal.resolve_read_as_of(opts[:as_of])
+    source_context = source_context(opts[:context], as_of)
+
     with {:calc,
           %{
             arguments: calc_arguments,
@@ -77,7 +80,7 @@ defmodule Ash.Actions.Read.Calculations do
           arguments: arguments,
           type: type,
           constraints: constraints,
-          source_context: opts[:context] || %{}
+          source_context: source_context
         }
 
       if reuse_values? && Ash.Resource.Calculation.has_expression?(module) do
@@ -91,6 +94,17 @@ defmodule Ash.Actions.Read.Calculations do
         with {:ok, expr} <- expr,
              {:ok, expr} <-
                Ash.Filter.hydrate_refs(expr, %{resource: resource}) do
+          # `now()`, `ago()` and the other relative time functions only exist as structs once
+          # hydrated. The data layer is handed this expression as it is, so they are anchored
+          # to `as_of` here rather than left to the fill that evaluating in Elixir does.
+          expr =
+            Ash.Expr.fill_template(expr,
+              actor: opts[:actor],
+              tenant: opts[:tenant],
+              args: arguments,
+              context: source_context
+            )
+
           if is_nil(primary_key) && requires_primary_key?(expr) do
             {:error,
              Ash.Error.Query.CalculationRequiresPrimaryKey.exception(
@@ -212,6 +226,7 @@ defmodule Ash.Actions.Read.Calculations do
                      reuse_values?: reuse_values?,
                      tracer: opts[:tracer],
                      resource: opts[:resource],
+                     as_of: as_of,
                      context: opts[:context] || %{}
                    ) do
                 {:ok, record} -> {:ok, get_calculation_value(record, resource, calculation)}
@@ -230,6 +245,7 @@ defmodule Ash.Actions.Read.Calculations do
                  reuse_values?: reuse_values?,
                  tracer: opts[:tracer],
                  resource: opts[:resource],
+                 as_of: as_of,
                  context: opts[:context] || %{}
                ) do
             {:ok, record} -> {:ok, get_calculation_value(record, resource, calculation)}
@@ -272,6 +288,14 @@ defmodule Ash.Actions.Read.Calculations do
       {:calc, nil} ->
         {:error, "No such calculation"}
     end
+  end
+
+  # Carries `as_of` the way `Ash.Query.as_of/2` does, so a calculation finds it where it
+  # would when loaded by a query read as of that instant.
+  defp source_context(context, nil), do: context || %{}
+
+  defp source_context(context, as_of) do
+    Ash.Helpers.deep_merge_maps(context || %{}, %{as_of: as_of, shared: %{as_of: as_of}})
   end
 
   defp requires_primary_key?(expr) do
@@ -618,6 +642,179 @@ defmodule Ash.Actions.Read.Calculations do
     |> get_all_rewrites(calculation, path)
     |> rewrite(records)
   end
+
+  @doc false
+  # What a read loads for the dependencies of its calculations is kept on the records, under
+  # a `{:__calc_dep__, _}` name, until the calculations have run. It is removed here, so that
+  # the read returns only what was asked of it. A dependency of a calculation that does not
+  # authorize what it loads is read without authorization, and would otherwise stay on a
+  # record that an authorized read returns.
+  #
+  # A read removes what it added itself: the names that are in `query`, which it ran, and
+  # not in `initial_query`, which it was given. What it was given under such a name is the
+  # dependency of a calculation in the read that built that query. That read rewrites its
+  # records from it after this one returns, and removes it in turn.
+  def remove_dependencies(records, query, initial_query) do
+    records
+    |> remove_own_dependencies(query, initial_query)
+    |> remove_loaded_dependencies(query, initial_query)
+  end
+
+  defp remove_own_dependencies(records, query, initial_query) do
+    case own_dependency_names(query) -- own_dependency_names(initial_query) do
+      [] -> records
+      names -> update_records(records, &drop_dependencies(&1, names, false))
+    end
+  end
+
+  # The dependencies that the read added to the queries of the relationships it loads, and
+  # to what it loads through attributes, calculations and aggregates, are on the related
+  # records and on those values.
+  defp remove_loaded_dependencies(records, query, initial_query) do
+    relationships =
+      for {name, load} <- query.load || [],
+          names = dependency_names(load) -- dependency_names(initial_query.load[name]),
+          names != [] do
+        {name, names}
+      end
+
+    load_throughs =
+      for {kind, loads} <- query.load_through || %{},
+          {name, load} <- loads,
+          names =
+            dependency_names(load) -- dependency_names(initial_query.load_through[kind][name]),
+          names != [] do
+        {load_through_location(query, kind, name), names}
+      end
+
+    if relationships == [] and load_throughs == [] do
+      records
+    else
+      update_records(records, fn record ->
+        record =
+          Enum.reduce(relationships, record, fn {name, names}, record ->
+            Map.update!(record, name, &drop_dependencies(&1, names, true))
+          end)
+
+        Enum.reduce(load_throughs, record, fn
+          {{:field, name}, names}, record ->
+            Map.update!(record, name, &drop_dependencies(&1, names, true))
+
+          {{key, name}, names}, record ->
+            case Map.fetch!(record, key) do
+              %{^name => value} = values ->
+                Map.put(record, key, Map.put(values, name, drop_dependencies(value, names, true)))
+
+              _ ->
+                record
+            end
+        end)
+      end)
+    end
+  end
+
+  defp load_through_location(_query, :attribute, name), do: {:field, name}
+
+  defp load_through_location(query, :calculation, name) do
+    case query.calculations[name] do
+      %{load: load} when not is_nil(load) -> {:field, load}
+      _ -> {:calculations, name}
+    end
+  end
+
+  defp load_through_location(query, :aggregate, name) do
+    case query.aggregates[name] do
+      %{load: load} when not is_nil(load) -> {:field, load}
+      _ -> {:aggregates, name}
+    end
+  end
+
+  defp own_dependency_names(query) do
+    for {{:__calc_dep__, _} = name, _} <- Enum.concat(query.calculations, query.aggregates) do
+      name
+    end
+  end
+
+  # Every dependency name in a query, or in a load statement, at any depth.
+  defp dependency_names(%Ash.Query{} = query) do
+    own_dependency_names(query) ++
+      dependency_names(query.load) ++
+      Enum.flat_map(query.load_through || %{}, fn {_kind, loads} ->
+        Enum.flat_map(loads, fn {_name, load} -> dependency_names(load) end)
+      end)
+  end
+
+  defp dependency_names(load) when is_list(load) do
+    Enum.flat_map(load, fn
+      {_name, {args, load}} when is_map(args) -> dependency_names(load)
+      {_name, load} -> dependency_names(load)
+      _ -> []
+    end)
+  end
+
+  defp dependency_names(_), do: []
+
+  defp update_records(records, fun) do
+    Enum.map(records, fn
+      %{calculations: _, aggregates: _} = record -> fun.(record)
+      other -> other
+    end)
+  end
+
+  @not_walked_for_dependencies [:__struct__, :__meta__, :__metadata__, :__order__]
+
+  # Removes the dependencies with these names from a record, and with `deep?` from every
+  # record in a value: in a list, a union, a map, and the fields of a record.
+  defp drop_dependencies(%Ash.NotLoaded{} = value, _names, _deep?), do: value
+  defp drop_dependencies(%Ash.ForbiddenField{} = value, _names, _deep?), do: value
+
+  defp drop_dependencies(%Ash.Union{value: value} = union, names, deep?) do
+    %{union | value: drop_dependencies(value, names, deep?)}
+  end
+
+  defp drop_dependencies(%struct{results: results} = page, names, deep?)
+       when struct in [Ash.Page.Keyset, Ash.Page.Offset] do
+    %{page | results: drop_dependencies(results, names, deep?)}
+  end
+
+  defp drop_dependencies(
+         %{calculations: calculations, aggregates: aggregates} = record,
+         names,
+         deep?
+       )
+       when is_struct(record) and is_map(calculations) and is_map(aggregates) do
+    record = %{
+      record
+      | calculations: Map.drop(calculations, names),
+        aggregates: Map.drop(aggregates, names)
+    }
+
+    if deep? do
+      Enum.reduce(Map.keys(record) -- @not_walked_for_dependencies, record, fn key, record ->
+        case Map.fetch!(record, key) do
+          value when is_list(value) or is_map(value) ->
+            Map.put(record, key, drop_dependencies(value, names, true))
+
+          _ ->
+            record
+        end
+      end)
+    else
+      record
+    end
+  end
+
+  defp drop_dependencies(value, _names, _deep?) when is_struct(value), do: value
+
+  defp drop_dependencies(values, names, true) when is_list(values) do
+    Enum.map(values, &drop_dependencies(&1, names, true))
+  end
+
+  defp drop_dependencies(values, names, true) when is_map(values) do
+    Map.new(values, fn {key, value} -> {key, drop_dependencies(value, names, true)} end)
+  end
+
+  defp drop_dependencies(value, _names, _deep?), do: value
 
   def get_all_rewrites(ash_query, calculation, path) do
     Enum.flat_map(
@@ -1384,7 +1581,8 @@ defmodule Ash.Actions.Read.Calculations do
           initial_data,
           strict_loads?,
           reuse_values?,
-          authorize?
+          authorize?,
+          authorize_relationships?
         )
 
       match?(%Ash.Query.Aggregate{}, load) ->
@@ -1483,7 +1681,8 @@ defmodule Ash.Actions.Read.Calculations do
                     initial_data,
                     strict_loads?,
                     reuse_values?,
-                    authorize?
+                    authorize?,
+                    authorize_relationships?
                   )
                 )
               end)
@@ -1579,7 +1778,7 @@ defmodule Ash.Actions.Read.Calculations do
 
         # We can't know how a relationship that is already loaded was authorized
         reusable? =
-          !(authorize_relationships? && authorizers_in_load?(relationship.destination, further)) &&
+          !authorize_relationships? &&
             loaded_and_reusable?(initial_data, relationship_path, relationship, reuse_values?)
 
         if reusable? do
@@ -1710,10 +1909,12 @@ defmodule Ash.Actions.Read.Calculations do
          further,
          authorize_relationships?
        ) do
-    # Authorized and unauthorized loads of the same relationship can't share results,
-    # unless nothing they load is authorized in the first place.
-    authorize? =
-      authorize_relationships? && authorizers_in_load?(relationship.destination, further)
+    # Authorized and unauthorized loads of the same relationship can't share results. Whether
+    # authorizing a load changes it can't be told from the query: a relationship's own filter
+    # and sort, the read action it uses, the types of the attributes it selects and what is
+    # loaded on it can all reach a resource with read or field policies. So a calculation with
+    # `authorize? true` always loads its relationships with authorization.
+    authorize? = authorize_relationships?
 
     {type, constraints} =
       case relationship.cardinality do
@@ -1788,16 +1989,6 @@ defmodule Ash.Actions.Read.Calculations do
     end
   end
 
-  defp authorizers_in_load?(resource, query) do
-    Ash.Resource.Info.authorizers(resource) != [] ||
-      Enum.any?(query.load, fn {name, further} ->
-        case Ash.Resource.Info.relationship(resource, name) do
-          nil -> false
-          relationship -> authorizers_in_load?(relationship.destination, further)
-        end
-      end)
-  end
-
   defp rename_and_replace_calculation(query, current_key, new_calc) do
     new_calculations =
       query.calculations
@@ -1854,7 +2045,8 @@ defmodule Ash.Actions.Read.Calculations do
          initial_data,
          strict_loads?,
          reuse_values?,
-         authorize?
+         authorize?,
+         authorize_relationships?
        ) do
     if loaded_and_reusable?(initial_data, relationship_path, calculation, reuse_values?) do
       do_merge_load_through(
@@ -1872,7 +2064,8 @@ defmodule Ash.Actions.Read.Calculations do
         initial_data,
         strict_loads?,
         reuse_values?,
-        authorize?
+        authorize?,
+        authorize_relationships?
       )
     else
       renamed_calc_name =
@@ -1901,7 +2094,8 @@ defmodule Ash.Actions.Read.Calculations do
                 initial_data,
                 strict_loads?,
                 reuse_values?,
-                authorize?
+                authorize?,
+                authorize_relationships?
               )
 
             add_calculation_dependency(query, dep_source, equivalent_calculation.name)
@@ -1922,7 +2116,8 @@ defmodule Ash.Actions.Read.Calculations do
                 initial_data,
                 strict_loads?,
                 reuse_values?,
-                authorize?
+                authorize?,
+                authorize_relationships?
               )
 
             Ash.Query.calculate(
@@ -2000,7 +2195,8 @@ defmodule Ash.Actions.Read.Calculations do
          initial_data,
          strict_loads?,
          reuse_values?,
-         authorize?
+         authorize?,
+         authorize_relationships?
        ) do
     case Map.fetch(
            query.load_through[load_type] || %{},
@@ -2040,7 +2236,8 @@ defmodule Ash.Actions.Read.Calculations do
                 initial_data,
                 strict_loads?,
                 reuse_values?,
-                authorize?
+                authorize?,
+                authorize_relationships?
               )
             )
           end)
@@ -2134,7 +2331,8 @@ defmodule Ash.Actions.Read.Calculations do
          initial_data,
          strict_loads?,
          reuse_values?,
-         authorize?
+         authorize?,
+         authorize_relationships?
        ) do
     case Ash.Type.merge_load(type, old, new, constraints, %{
            domain: domain,
@@ -2145,6 +2343,7 @@ defmodule Ash.Actions.Read.Calculations do
            initial_data: initial_data,
            reuse_values?: reuse_values?,
            authorize?: authorize?,
+           authorize_relationships?: authorize_relationships?,
            strict_loads?: strict_loads?
          }) do
       {:ok, result} ->

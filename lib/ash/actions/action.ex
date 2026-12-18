@@ -75,15 +75,20 @@ defmodule Ash.Actions.Action do
 
       Ash.Tracer.telemetry_span [:ash, Ash.Domain.Info.short_name(domain), :action],
                                 metadata do
-        # Run around_transaction hooks if any exist, or proceed directly
         result =
-          Ash.ActionInput.run_around_transaction_hooks(input, fn input ->
-            if input.action.transaction? do
-              run_with_transaction(domain, input, module, run_opts, context, opts)
-            else
-              run_without_transaction(domain, input, module, run_opts, context, opts)
-            end
-          end)
+          case authorize(domain, opts[:actor], input) do
+            :ok ->
+              Ash.ActionInput.run_around_transaction_hooks(input, fn input ->
+                if input.action.transaction? do
+                  run_with_transaction(input, module, run_opts, context, opts)
+                else
+                  run_without_transaction(input, module, run_opts, context)
+                end
+              end)
+
+            {:error, error} ->
+              {:error, error}
+          end
 
         result = maybe_load(result, input, domain, opts)
 
@@ -178,7 +183,17 @@ defmodule Ash.Actions.Action do
 
   defp maybe_load(other, _input, _domain, _opts), do: other
 
-  defp run_with_transaction(domain, input, module, run_opts, context, opts) do
+  defp rollback(input, error) do
+    case Enum.find(
+           [input.resource | input.action.touches_resources],
+           &Ash.DataLayer.in_transaction?/1
+         ) do
+      nil -> {:error, error}
+      resource -> Ash.DataLayer.rollback(resource, error)
+    end
+  end
+
+  defp run_with_transaction(input, module, run_opts, context, opts) do
     # Run before_transaction hooks first
     case Ash.ActionInput.run_before_transaction_hooks(input) do
       {:ok, input} ->
@@ -195,18 +210,12 @@ defmodule Ash.Actions.Action do
           resources
           |> Ash.DataLayer.transaction(
             fn ->
-              case authorize(domain, opts[:actor], input) do
-                :ok ->
-                  case run_with_hooks(module, input, run_opts, context, true) do
-                    {:ok, result, notifications} ->
-                      {:ok, result, notifications}
-
-                    {:error, error} ->
-                      Ash.DataLayer.rollback(resources, error)
-                  end
+              case run_with_hooks(module, input, run_opts, context, true) do
+                {:ok, result, notifications} ->
+                  {:ok, result, notifications}
 
                 {:error, error} ->
-                  Ash.DataLayer.rollback(resources, error)
+                  rollback(input, error)
               end
             end,
             nil,
@@ -272,29 +281,23 @@ defmodule Ash.Actions.Action do
     end
   end
 
-  defp run_without_transaction(domain, input, module, run_opts, context, opts) do
+  defp run_without_transaction(input, module, run_opts, context) do
     # Run before_transaction hooks even for non-transactional actions
     case Ash.ActionInput.run_before_transaction_hooks(input) do
       {:ok, input} ->
         result =
-          case authorize(domain, opts[:actor], input) do
-            :ok ->
-              case run_with_hooks(module, input, run_opts, context, false) do
-                {:ok, result, notifications} ->
-                  remaining = Ash.Notifier.notify(notifications)
+          case run_with_hooks(module, input, run_opts, context, false) do
+            {:ok, result, notifications} ->
+              remaining = Ash.Notifier.notify(notifications)
 
-                  Ash.Actions.Helpers.warn_missed!(input.resource, input.action, %{
-                    resource_notifications: remaining
-                  })
+              Ash.Actions.Helpers.warn_missed!(input.resource, input.action, %{
+                resource_notifications: remaining
+              })
 
-                  if input.action.returns do
-                    {:ok, result}
-                  else
-                    :ok
-                  end
-
-                {:error, error} ->
-                  {:error, error}
+              if input.action.returns do
+                {:ok, result}
+              else
+                :ok
               end
 
             {:error, error} ->
@@ -408,11 +411,7 @@ defmodule Ash.Actions.Action do
     # Run before_action hooks
     case Ash.ActionInput.run_before_actions(input) do
       {:error, error} ->
-        if in_transaction? do
-          Ash.DataLayer.rollback([input.resource], error)
-        else
-          {:error, error}
-        end
+        if in_transaction?, do: rollback(input, error), else: {:error, error}
 
       {input, %{notifications: before_action_notifications}} ->
         # Run the actual action
@@ -424,11 +423,7 @@ defmodule Ash.Actions.Action do
                 {:ok, result, all_notifications}
 
               {:error, error} ->
-                if in_transaction? do
-                  Ash.DataLayer.rollback([input.resource], error)
-                else
-                  {:error, error}
-                end
+                if in_transaction?, do: rollback(input, error), else: {:error, error}
             end
 
           {:ok, result} ->
@@ -443,11 +438,7 @@ defmodule Ash.Actions.Action do
                 {:ok, result, all_notifications}
               else
                 {:error, error} ->
-                  if in_transaction? do
-                    Ash.DataLayer.rollback([input.resource], error)
-                  else
-                    {:error, error}
-                  end
+                  if in_transaction?, do: rollback(input, error), else: {:error, error}
               end
             else
               raise_invalid_generic_action_return!(input, {:ok, result})
@@ -464,19 +455,11 @@ defmodule Ash.Actions.Action do
               {:ok, result, all_notifications}
             else
               {:error, error} ->
-                if in_transaction? do
-                  Ash.DataLayer.rollback([input.resource], error)
-                else
-                  {:error, error}
-                end
+                if in_transaction?, do: rollback(input, error), else: {:error, error}
             end
 
           {:error, error} ->
-            if in_transaction? do
-              Ash.DataLayer.rollback([input.resource], error)
-            else
-              {:error, error}
-            end
+            if in_transaction?, do: rollback(input, error), else: {:error, error}
 
           other ->
             raise_invalid_generic_action_return!(input, other)

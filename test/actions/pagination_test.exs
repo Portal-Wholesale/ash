@@ -7,6 +7,7 @@ defmodule Ash.Actions.PaginationTest do
   use Mimic
 
   require Ash.Query
+  require Ash.Sort
 
   alias Ash.Test.Domain, as: Domain
 
@@ -654,6 +655,30 @@ defmodule Ash.Actions.PaginationTest do
                Ash.Page.Keyset.filter(query, short, sort, :after)
     end
 
+    test "a read that isn't paginated doesn't compute keysets" do
+      assert [_ | _] =
+               records =
+               User
+               |> Ash.Query.sort(name: :asc)
+               |> Ash.read!(action: :optional_keyset)
+
+      assert Enum.all?(records, &(not Map.has_key?(&1.__metadata__, :keyset)))
+    end
+
+    test "with show_keysets_for_all_actions?, a read that isn't paginated computes keysets" do
+      previous = Application.get_env(:ash, :show_keysets_for_all_actions?)
+      Application.put_env(:ash, :show_keysets_for_all_actions?, true)
+      on_exit(fn -> Application.put_env(:ash, :show_keysets_for_all_actions?, previous) end)
+
+      assert [_ | _] =
+               records =
+               User
+               |> Ash.Query.sort(name: :asc)
+               |> Ash.read!(action: :optional_keyset)
+
+      assert Enum.all?(records, &is_binary(&1.__metadata__[:keyset]))
+    end
+
     test "keysets are not signed when no signing secret is configured" do
       %{results: [record]} =
         User
@@ -744,6 +769,16 @@ defmodule Ash.Actions.PaginationTest do
       end)
     end
 
+    test "keyset pages work when sorted by an expression with no known type" do
+      sort = [{Ash.Sort.expr_sort(name), :asc}]
+
+      page = User |> Ash.Query.sort(sort) |> Ash.read!(action: :keyset, page: [limit: 3])
+      assert Enum.map(page.results, & &1.name) == ["0", "1", "2"]
+
+      next = Ash.page!(page, :next)
+      assert Enum.map(next.results, & &1.name) == ["3", "4", "5"]
+    end
+
     test "a keyset page sorted by values with no JSON form raises without a signing secret" do
       Ash.create!(Ash.Changeset.for_create(User, :create, %{name: "term", data: {:a, 1}}))
 
@@ -753,9 +788,22 @@ defmodule Ash.Actions.PaginationTest do
         |> Ash.read!(action: :keyset, page: [limit: 1])
       end)
 
-      # reads that only compute keysets are unaffected, the record just has no keyset
       results = User |> Ash.Query.sort(data: :asc) |> Ash.read!(action: :optional_keyset)
-      assert %{__metadata__: %{keyset: nil}} = Enum.find(results, &(&1.name == "term"))
+      refute Map.has_key?(Enum.find(results, &(&1.name == "term")).__metadata__, :keyset)
+    end
+
+    test "an untyped expression sort with no JSON form names the expression" do
+      Ash.create!(Ash.Changeset.for_create(User, :create, %{name: "term", data: {:a, 1}}))
+
+      assert_raise(
+        Ash.Error.Unknown,
+        ~r/sorted by the expression `data`.*give the sort a type/s,
+        fn ->
+          User
+          |> Ash.Query.sort([{Ash.Sort.expr_sort(data), :asc}])
+          |> Ash.read!(action: :keyset, page: [limit: 1])
+        end
+      )
     end
 
     test "a keyset page sorted by values with no JSON form pages with a signing secret" do

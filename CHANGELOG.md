@@ -8,6 +8,345 @@ SPDX-License-Identifier: MIT
 
 <!-- changelog -->
 
+## [v3.42.1](https://github.com/ash-project/ash/compare/v3.42.0...v3.42.1) (2026-12-15)
+
+
+
+
+### Improvements:
+
+* refuse to turn a query with result checks that are not run into a data layer query by Paul Schoenfelder
+
+* run a bulk update or destroy of a query that is built with `authorize?: false` without authorization by Paul Schoenfelder
+
+  This applies to a bulk action that is given neither an actor nor `authorize?`.
+
+### Bug Fixes:
+
+* [security] treat `authorize?: nil` as not given ([CVE-2026-141257](https://cna.erlef.org/cves/CVE-2026-141257.html), [GHSA-rgqh-jxx7-cpm4](https://github.com/ash-project/ash/security/advisories/GHSA-rgqh-jxx7-cpm4)) by Paul Schoenfelder
+
+  An action that is called with `authorize?: nil` is now authorized as its domain decides, as if the option was not given. It used to run without authorization. A query, changeset or action input that is built with `authorize?: false` and then called with `nil` stays unauthorized.
+
+* [security] resolve `authorize?` in a bulk update or destroy of a query that is built for a read action ([CVE-2026-137151](https://cna.erlef.org/cves/CVE-2026-137151.html), [GHSA-qmj4-g995-rwcp](https://github.com/ash-project/ash/security/advisories/GHSA-qmj4-g995-rwcp)) by Paul Schoenfelder
+
+  A bulk update or destroy that is given a query built with `Ash.Query.for_read/4`, and no actor or `authorize?` of its own, now uses the ones the query was built with, and acts as the actor of the query.
+
+* warn when `use Ash.Type.NewType` is given invalid constraints by [@zachdaniel](https://github.com/zachdaniel) [(#3226)](https://github.com/ash-project/ash/pull/3226)
+
+* warn when `use Ash.Type.NewType` is given invalid constraints by agustin2606 [(#3226)](https://github.com/ash-project/ash/pull/3226)
+
+* return TenantRequired error from changesets without a tenant by [@zachdaniel](https://github.com/zachdaniel) [(#3225)](https://github.com/ash-project/ash/pull/3225)
+
+* return TenantRequired error from changesets without a tenant by [@Torkan](https://github.com/Torkan) [(#3225)](https://github.com/ash-project/ash/pull/3225)
+
+* forward :as_of option in update_many by [@zachdaniel](https://github.com/zachdaniel) [(#3223)](https://github.com/ash-project/ash/pull/3223)
+
+* pin a single temporal instant in update_many by [@zachdaniel](https://github.com/zachdaniel) [(#3221)](https://github.com/ash-project/ash/pull/3221)
+
+* forward `:as_of` option in `Ash.update_many/4` by Zachary Hanham [(#3223)](https://github.com/ash-project/ash/pull/3223)
+
+* `Ash.update_many/4` writes every record of a temporal resource at one instant by Zachary Hanham [(#3221)](https://github.com/ash-project/ash/pull/3221)
+
+## [v3.42.0](https://github.com/ash-project/ash/compare/v3.41.0...v3.42.0) (2026-12-14)
+
+
+
+
+### Features:
+
+* implement `JSON.Encoder` for `Ash.CiString` and `Ash.Union` by [@zachdaniel](https://github.com/zachdaniel) [(#3213)](https://github.com/ash-project/ash/pull/3213)
+
+* implement `JSON.Encoder` for `Ash.CiString` and `Ash.Union` by [@ariesclark](https://github.com/ariesclark) [(#3213)](https://github.com/ash-project/ash/pull/3213)
+
+### Bug Fixes:
+
+* [security] decide a filter check on the records in the data layer, without a read action ([CVE-2026-149518](https://cna.erlef.org/cves/CVE-2026-149518.html), [GHSA-845f-ww94-j6c2](https://github.com/ash-project/ash/security/advisories/GHSA-845f-ww94-j6c2)) by [@zachdaniel](https://github.com/zachdaniel)
+
+* keep an unrelated aggregate's filter paths off the outer resource by [@zachdaniel](https://github.com/zachdaniel) [(#3216)](https://github.com/ash-project/ash/pull/3216)
+
+* keep an unrelated aggregate's filter paths off the outer resource by jeffhuen [(#3216)](https://github.com/ash-project/ash/pull/3216)
+
+* [security] decide a filter check against records for the actor and in the context of the action ([CVE-2026-149518](https://cna.erlef.org/cves/CVE-2026-149518.html), [GHSA-845f-ww94-j6c2](https://github.com/ash-project/ash/security/advisories/GHSA-845f-ww94-j6c2)) by Victor
+
+* [security] always authorize what `authorize? true` calculations load ([CVE-2026-149755](https://cna.erlef.org/cves/CVE-2026-149755.html), [GHSA-28p3-7gcj-rvg4](https://github.com/ash-project/ash/security/advisories/GHSA-28p3-7gcj-rvg4)) by Victor
+
+* [security] don't lateral join a join resource that a runtime read check must authorize ([CVE-2026-137158](https://cna.erlef.org/cves/CVE-2026-137158.html), [GHSA-rw7p-3f98-6cgj](https://github.com/ash-project/ash/security/advisories/GHSA-rw7p-3f98-6cgj)) by Victor
+
+* [security] forbid an atomic bulk destroy that a runtime read check must authorize ([CVE-2026-137158](https://cna.erlef.org/cves/CVE-2026-137158.html), [GHSA-rw7p-3f98-6cgj](https://github.com/ash-project/ash/security/advisories/GHSA-rw7p-3f98-6cgj)) by Victor
+
+* read: compute keysets only when keyset paginating unless show_keysets_for_all_actions? by [@zachdaniel](https://github.com/zachdaniel) [(#3212)](https://github.com/ash-project/ash/pull/3212)
+
+* read: compute keysets only when keyset paginating unless show_keysets_for_all_actions? by [@ariesclark](https://github.com/ariesclark) [(#3212)](https://github.com/ash-project/ash/pull/3212)
+
+* always apply atomic bulk filters by [@zachdaniel](https://github.com/zachdaniel)
+
+* describe a policy check with the action it was authorized with by [@zachdaniel](https://github.com/zachdaniel) [(#3209)](https://github.com/ash-project/ash/pull/3209)
+
+* describe a policy check with the action it was authorized with by [@jalanubha](https://github.com/jalanubha) [(#3209)](https://github.com/ash-project/ash/pull/3209)
+
+* allow a typed struct's fields to come from more than one typed_struct call by [@zachdaniel](https://github.com/zachdaniel) [(#3187)](https://github.com/ash-project/ash/pull/3187)
+
+* allow a typed struct's fields to come from more than one typed_struct call by Austin Hatch [(#3187)](https://github.com/ash-project/ash/pull/3187)
+
+### Performance Improvements:
+
+* type: check that a type is an Elixir module before calling it by [@zachdaniel](https://github.com/zachdaniel) [(#3217)](https://github.com/ash-project/ash/pull/3217)
+
+* policy: persist policies with their access types at compile time by [@ariesclark](https://github.com/ariesclark) [(#3218)](https://github.com/ash-project/ash/pull/3218)
+
+* type: build constraint schemas once instead of on every init by [@ariesclark](https://github.com/ariesclark) [(#3219)](https://github.com/ash-project/ash/pull/3219)
+
+* type: check that a type is an Elixir module before calling it by [@ariesclark](https://github.com/ariesclark) [(#3217)](https://github.com/ash-project/ash/pull/3217)
+
+* type: skip recomputing a new type's custom constraint keys when it adds none by [@zachdaniel](https://github.com/zachdaniel) [(#3211)](https://github.com/ash-project/ash/pull/3211)
+
+* type: skip recomputing a new type's custom constraint keys when it adds none by [@ariesclark](https://github.com/ariesclark) [(#3211)](https://github.com/ash-project/ash/pull/3211)
+
+## [v3.41.0](https://github.com/ash-project/ash/compare/v3.40.1...v3.41.0) (2026-12-11)
+
+
+
+
+### Features:
+
+* support loading through aggregates (#3198) by porterbrien [(#3198)](https://github.com/ash-project/ash/pull/3198)
+
+* add Ash.Filter.reduce/3 by [@maennchen](https://github.com/maennchen)
+
+* add encrypted and hmac types backed by Ecto.Encrypted and Ecto.HMAC (#3151) by [@maennchen](https://github.com/maennchen) [(#3151)](https://github.com/ash-project/ash/pull/3151)
+
+### Bug Fixes:
+
+* [security] match a target that `Ash.update_many/4` is given by its primary key with the read policies ([CVE-2026-140442](https://cna.erlef.org/cves/CVE-2026-140442.html), [GHSA-59wq-hgrm-hw43](https://github.com/ash-project/ash/security/advisories/GHSA-59wq-hgrm-hw43)) by Paul Schoenfelder
+
+* remove what a read loads for the dependencies of calculations from the records it returns by Paul Schoenfelder
+
+* load, sort and distinct in `Ash.Query.apply_to/3` with the actor, tenant and `authorize?` it is given by Paul Schoenfelder
+
+* [security] refuse a forbidden read before its `around_transaction` hooks run ([CVE-2026-146940](https://cna.erlef.org/cves/CVE-2026-146940.html), [GHSA-q2gj-7mqc-xjm9](https://github.com/ash-project/ash/security/advisories/GHSA-q2gj-7mqc-xjm9)) by Paul Schoenfelder
+
+* [security] give a runtime check the attributes that are not selected by default ([CVE-2026-146747](https://cna.erlef.org/cves/CVE-2026-146747.html), [GHSA-9hqh-w9xc-xhr6](https://github.com/ash-project/ash/security/advisories/GHSA-9hqh-w9xc-xhr6)) by Paul Schoenfelder
+
+* [security] decide a runtime filter check in the tenant and at the `as_of` of the action ([CVE-2026-146411](https://cna.erlef.org/cves/CVE-2026-146411.html), [GHSA-x2qv-hgrp-f2hh](https://github.com/ash-project/ash/security/advisories/GHSA-x2qv-hgrp-f2hh)) by Paul Schoenfelder
+
+* [security] resolve the `authorize?` default of the domain in `Ash.update_many/4` ([CVE-2026-137156](https://cna.erlef.org/cves/CVE-2026-137156.html), [GHSA-c3h7-r97r-rr2p](https://github.com/ash-project/ash/security/advisories/GHSA-c3h7-r97r-rr2p)) by Paul Schoenfelder
+
+* set embedded calculation domain (#3207) by [@zachdaniel](https://github.com/zachdaniel) [(#3207)](https://github.com/ash-project/ash/pull/3207)
+
+* use the aggregate's read action when its destination has no primary read (#3196) by agustin2606 [(#3196)](https://github.com/ash-project/ash/pull/3196)
+
+* read an unrelated exists in the query's tenant in runtime filters by [@zachdaniel](https://github.com/zachdaniel)
+
+* handle `{:error, error}` returned from changeset `before_transaction` hooks (#3195) by agustin2606 [(#3195)](https://github.com/ash-project/ash/pull/3195)
+
+* avoid unused function warnings when `infer_generic_action_reactors?` is disabled (#3194) by [@maennchen](https://github.com/maennchen) [(#3194)](https://github.com/ash-project/ash/pull/3194)
+
+## [v3.40.1](https://github.com/ash-project/ash/compare/v3.40.0...v3.40.1) (2026-12-08)
+
+
+
+
+### Bug Fixes:
+
+* [security] authorize relationships in merged load-throughs of `authorize? true` calculations ([CVE-2026-118894](https://cna.erlef.org/cves/CVE-2026-118894.html), [GHSA-xv53-f8w2-j667](https://github.com/ash-project/ash/security/advisories/GHSA-xv53-f8w2-j667)) by Paul Schoenfelder
+
+* transfer the tracer's span context to relationships and calculations loaded in a task by [@zachdaniel](https://github.com/zachdaniel)
+
+* detect related paths in map literals by [@zachdaniel](https://github.com/zachdaniel)
+
+## [v3.40.0](https://github.com/ash-project/ash/compare/v3.39.2...v3.40.0) (2026-12-07)
+
+
+
+
+### Features:
+
+* add `minimum_bulk_strategy` DSL (#3173) by Andrew McKenzie [(#3173)](https://github.com/ash-project/ash/pull/3173)
+
+### Improvements:
+
+* cut Ash domain compile time by delegating code interface bodies to Ash.CodeInterface.Runtime (#3178) by [@ricotrevisan](https://github.com/ricotrevisan) [(#3178)](https://github.com/ash-project/ash/pull/3178)
+
+### Bug Fixes:
+
+* [security] apply the read policies when an atomic bulk update falls back to stream ([CVE-2026-141127](https://cna.erlef.org/cves/CVE-2026-141127.html), [GHSA-c5mm-c94g-vcg5](https://github.com/ash-project/ash/security/advisories/GHSA-c5mm-c94g-vcg5)) by Paul Schoenfelder
+
+* handle nil in atomic confirm, data_one_of and changing_attributes (#3180) by [@ariesclark](https://github.com/ariesclark) [(#3180)](https://github.com/ash-project/ash/pull/3180)
+
+* handle nil in atomic attribute_equals/does_not_equal (#3179) by [@ariesclark](https://github.com/ariesclark) [(#3179)](https://github.com/ash-project/ash/pull/3179)
+
+* a temporal bulk write of a query reads as of the instant it writes at (#3177) by Zachary Hanham [(#3177)](https://github.com/ash-project/ash/pull/3177)
+
+## [v3.39.2](https://github.com/ash-project/ash/compare/v3.39.1...v3.39.2) (2026-12-05)
+
+
+
+
+### Improvements:
+
+* warn on PubSub notifier being added to extensions list, not notifiers (#3167) by agustin2606 [(#3167)](https://github.com/ash-project/ash/pull/3167)
+
+* extract Ash.Filter.ShadowDomain to speed up Ash compilation (#3170) by [@ricotrevisan](https://github.com/ricotrevisan) [(#3170)](https://github.com/ash-project/ash/pull/3170)
+
+### Bug Fixes:
+
+* [security] authorize generic actions before running transaction hooks ([CVE-2026-137446](https://cna.erlef.org/cves/CVE-2026-137446.html), [GHSA-q472-8jmg-pv57](https://github.com/ash-project/ash/security/advisories/GHSA-q472-8jmg-pv57)) by [@zachdaniel](https://github.com/zachdaniel)
+
+* reload the records an action wrote with the action's context (#3172) by bitwalker [(#3172)](https://github.com/ash-project/ash/pull/3172)
+
+* require the tenants of aggregates in a domain that always authorizes (#3168) by jeffhuen [(#3168)](https://github.com/ash-project/ash/pull/3168)
+
+* handle lookup filter in on_lookup_update_action (#3169) by [@emadshaaban92](https://github.com/emadshaaban92) [(#3169)](https://github.com/ash-project/ash/pull/3169)
+
+## [v3.39.1](https://github.com/ash-project/ash/compare/v3.39.0...v3.39.1) (2026-12-03)
+
+
+
+
+### Improvements:
+
+* Implement filters for on_lookup relationship management (#3113) by Melissard02 [(#3113)](https://github.com/ash-project/ash/pull/3113)
+
+### Bug Fixes:
+
+* [security] authorize the aggregates in the combinations of an atomic bulk update or destroy ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Paul Schoenfelder
+
+* [security] authorize the aggregates an atomic bulk update or destroy sorts on ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Paul Schoenfelder
+
+* [security] aggregate a calculation with ETS in a domain that always authorizes ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Paul Schoenfelder
+
+* [security] require the tenant of the aggregates in a combination ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Paul Schoenfelder
+
+* [security] authorize the aggregates in a combination ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Paul Schoenfelder
+
+* [security] give the query of a combination the domain of its read ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Paul Schoenfelder
+
+* [security] require the tenant of the aggregates a query is distinct on ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Glenn Rempe
+
+* [security] keep a field policy off a calculation that ETS loads for an aggregate ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Glenn Rempe
+
+* [security] authorize the aggregates in an aggregate's join filters ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Glenn Rempe
+
+* [security] key an unrelated aggregate's policy filter by the resource it reads ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Glenn Rempe
+
+* [security] authorize the aggregates in a read's distinct and distinct_sort ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Glenn Rempe
+
+* [security] authorize the aggregates inside a list, a map or a custom expression ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Glenn Rempe
+
+* [security] read an aggregate in its tenant in the ETS data layer ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Paul Schoenfelder
+
+* [security] keep an aggregate's tenant when the read has another tenant ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Paul Schoenfelder
+
+* [security] read what is inside an aggregate in the aggregate's tenant ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Paul Schoenfelder
+
+* [security] require the tenant of the aggregates a calculation uses ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Paul Schoenfelder
+
+* [security] give the actor to an aggregate that is built to require its tenant ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Paul Schoenfelder
+
+* [security] load a calculation with no expression as the actor when ETS aggregates it ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Paul Schoenfelder
+
+* [security] require the tenant of the aggregates a query filters or sorts on ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Paul Schoenfelder
+
+* [security] require the tenant of an aggregate's field aggregate ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Paul Schoenfelder
+
+* [security] give a page no count when the read policy needs a runtime check ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Paul Schoenfelder
+
+* [security] forbid an aggregate over a resource whose read policy needs a runtime check ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Paul Schoenfelder
+
+* [security] authorize the aggregates in an aggregate's sort ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Paul Schoenfelder
+
+* [security] authorize the aggregates requested from Ash.aggregate ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Paul Schoenfelder
+
+* [security] build an aggregate's policy filters where the aggregate is authorized ([CVE-2026-140867](https://cna.erlef.org/cves/CVE-2026-140867.html), [GHSA-x7q7-6hpv-55jq](https://github.com/ash-project/ash/security/advisories/GHSA-x7q7-6hpv-55jq)) by Paul Schoenfelder
+
+* don't refuse a sort because of a field only its policies refer to (#3160) by grempe [(#3160)](https://github.com/ash-project/ash/pull/3160)
+
+* name the sorted calculation in an `UnsortableField` error, not a field inside it (#3155) by grempe [(#3155)](https://github.com/ash-project/ash/pull/3155)
+
+## [v3.39.0](https://github.com/ash-project/ash/compare/v3.38.1...v3.39.0) (2026-12-03)
+
+
+
+
+### Features:
+
+* reactor: add get step (#3156) by LukeFrandsen [(#3156)](https://github.com/ash-project/ash/pull/3156)
+
+* support expression validations by LukeFrandsen [(#3057)](https://github.com/ash-project/ash/pull/3057)
+
+### Improvements:
+
+* share the record fact lookup, document check/4, and cover writes by [@zachdaniel](https://github.com/zachdaniel)
+
+* list the sortable fields in an `UnsortableField` error (#3153) by grempe [(#3153)](https://github.com/ash-project/ash/pull/3153)
+
+* ETS transactions shared by a `transaction_group`, reading only committed data (#3086) by Aaron Paterson [(#3086)](https://github.com/ash-project/ash/pull/3086)
+
+* eagerly evaluate datetime_add and date_add with known arguments by [@zachdaniel](https://github.com/zachdaniel)
+
+### Bug Fixes:
+
+* [security] decide a runtime check by the value its scenario needs ([CVE-2026-126333](https://cna.erlef.org/cves/CVE-2026-126333.html), [GHSA-82c8-2w33-xggc](https://github.com/ash-project/ash/security/advisories/GHSA-82c8-2w33-xggc)) by Glenn Rempe
+
+* [security] give a check that is run against the records the whole record ([CVE-2026-135701](https://cna.erlef.org/cves/CVE-2026-135701.html), [GHSA-85xv-49qm-66hh](https://github.com/ash-project/ash/security/advisories/GHSA-85xv-49qm-66hh)) by Glenn Rempe
+
+* [security] give a runtime check the attributes a read did not select ([CVE-2026-135701](https://cna.erlef.org/cves/CVE-2026-135701.html), [GHSA-85xv-49qm-66hh](https://github.com/ash-project/ash/security/advisories/GHSA-85xv-49qm-66hh)) by [@zachdaniel](https://github.com/zachdaniel)
+
+* [security] authorize the related records an atomic bulk filter looks at ([CVE-2026-137159](https://cna.erlef.org/cves/CVE-2026-137159.html), [GHSA-hg4m-9gg5-r5hj](https://github.com/ash-project/ash/security/advisories/GHSA-hg4m-9gg5-r5hj)) by [@zachdaniel](https://github.com/zachdaniel)
+
+* end the search for a policy's global filters by Glenn Rempe
+
+* resolve short type names before checking that a type can be sorted by Glenn Rempe [(#3152)](https://github.com/ash-project/ash/pull/3152)
+
+* take the atomic transaction timeout from the atomic changeset by Russ Palermo [(#3150)](https://github.com/ash-project/ash/pull/3150)
+
+* carry the timeout like the tenant and through atomic batches by Russ Palermo [(#3150)](https://github.com/ash-project/ash/pull/3150)
+
+* keep the action timeout on atomic writes by Russ Palermo [(#3150)](https://github.com/ash-project/ash/pull/3150)
+
+* make expression validations atomic only by LukeFrandsen [(#3057)](https://github.com/ash-project/ash/pull/3057)
+
+* clean up expression validation formatting by LukeFrandsen [(#3057)](https://github.com/ash-project/ash/pull/3057)
+
+* leave private arguments out of the inputs a NoSuchInput error lists by Glenn Rempe [(#3145)](https://github.com/ash-project/ash/pull/3145)
+
+* anchor Ash.calculate/3 to its as_of option by Paul Schoenfelder
+
+* anchor expression calculations evaluated in memory to as_of by Paul Schoenfelder
+
+* anchor ago and from_now to as_of for row-supplied amounts and durations by Paul Schoenfelder
+
+* anchor loaded calculations to the query's as_of by Paul Schoenfelder
+
+* fill templates inside custom expressions by Paul Schoenfelder [(#3140)](https://github.com/ash-project/ash/pull/3140)
+
+* cast function arguments with a NewType's constraints (#3138) by bitwalker
+
+* anchor aggregate queries on in-memory data layers to as_of (#3139) by bitwalker
+
+* handle `{:error, :no_rollback, error}` in aggregate running by [@zachdaniel](https://github.com/zachdaniel)
+
+* generic actions roll back through a resource that's in a transaction by [@zachdaniel](https://github.com/zachdaniel)
+
+* 29 February plus whole years clamps to 28 February by [@zachdaniel](https://github.com/zachdaniel)
+
+## [v3.38.1](https://github.com/ash-project/ash/compare/v3.38.0...v3.38.1) (2026-11-24)
+
+
+
+
+### Improvements:
+
+* name the expression of an anonymous sort in keyset errors by [@zachdaniel](https://github.com/zachdaniel)
+
+### Bug Fixes:
+
+* [security] don't cast keyword input fields with storage casting ([CVE-2026-120299](https://cna.erlef.org/cves/CVE-2026-120299.html), [GHSA-rwmx-99mc-qr2x](https://github.com/ash-project/ash/security/advisories/GHSA-rwmx-99mc-qr2x)) by [@zachdaniel](https://github.com/zachdaniel)
+
+* correct misspelled deprecated key in Ash.SatSolver moduledoc (#3133) by kayaal34 [(#3133)](https://github.com/ash-project/ash/pull/3133)
+
+* encode keyset values whose type can't be determined as JSON by [@zachdaniel](https://github.com/zachdaniel)
+
 ## [v3.38.0](https://github.com/ash-project/ash/compare/v3.37.7...v3.38.0) (2026-11-24)
 
 
@@ -22,6 +361,8 @@ SPDX-License-Identifier: MIT
 * validate args in define_calculation code interfaces (#3130) by porterbrien [(#3130)](https://github.com/ash-project/ash/pull/3130)
 
 ### Bug Fixes:
+
+* [security] encode keysets as JSON unless `keyset_signing_secret` is set, so forged keysets are never deserialized as Erlang terms ([CVE-2026-124283](https://cna.erlef.org/cves/CVE-2026-124283.html), [GHSA-m5v6-3qwf-6w9r](https://github.com/ash-project/ash/security/advisories/GHSA-m5v6-3qwf-6w9r)) by [@zachdaniel](https://github.com/zachdaniel)
 
 * encode each keyset value as a JSON fragment by [@zachdaniel](https://github.com/zachdaniel)
 

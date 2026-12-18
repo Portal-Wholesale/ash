@@ -164,13 +164,7 @@ defmodule Ash.Policy.FilterCheck do
       end
 
       defp references_relative_time?(expr) do
-        Ash.Expr.template_references?(expr, fn
-          %Ash.Query.Function.Now{} -> true
-          %Ash.Query.Function.Today{} -> true
-          %Ash.Query.Function.Ago{} -> true
-          %Ash.Query.Function.FromNow{} -> true
-          _ -> false
-        end)
+        Ash.Expr.template_references?(expr, &Ash.Temporal.relative_time_function?/1)
       end
 
       defp defer_to_filter(true), do: {:ok, true}
@@ -356,7 +350,8 @@ defmodule Ash.Policy.FilterCheck do
           actor: actor,
           tenant: authorizer.subject.to_tenant,
           args: Ash.Policy.FilterCheck.args(authorizer),
-          context: context
+          context: context,
+          changeset: Ash.Policy.FilterCheck.changeset(authorizer)
         )
       end
 
@@ -374,7 +369,8 @@ defmodule Ash.Policy.FilterCheck do
           actor: actor,
           tenant: authorizer.subject.to_tenant,
           args: Ash.Policy.FilterCheck.args(authorizer),
-          context: context
+          context: context,
+          changeset: Ash.Policy.FilterCheck.changeset(authorizer)
         )
       end
 
@@ -386,13 +382,11 @@ defmodule Ash.Policy.FilterCheck do
       def check(actor, data, authorizer, opts) do
         pkey = Ash.Resource.Info.primary_key(authorizer.resource)
 
-        filter = Ash.pkey_filter(data, pkey)
-
-        authorizer.resource
-        |> Ash.Query.filter(^filter)
-        |> Ash.Query.filter(^auto_filter(actor, authorizer, opts))
-        |> Ash.Query.set_context(%{private: %{internal?: true}})
-        |> Ash.Actions.Read.unpaginated_read(nil, authorize?: false, domain: authorizer.domain)
+        data
+        |> Ash.Policy.Authorizer.records_matching(
+          auto_filter(actor, authorizer, opts),
+          %{authorizer | actor: actor}
+        )
         |> case do
           {:ok, authorized_data} ->
             authorized_pkeys = Enum.map(authorized_data, &Map.take(&1, pkey))
@@ -401,8 +395,10 @@ defmodule Ash.Policy.FilterCheck do
               Map.take(record, pkey) in authorized_pkeys
             end)
 
+          # `check/4` returns the records the check is true for. A check that cannot be
+          # decided raises the reason, rather than the return value being taken for a wrong one.
           {:error, error} ->
-            {:error, error}
+            raise Ash.Error.to_error_class(error)
         end
       end
 
@@ -456,4 +452,9 @@ defmodule Ash.Policy.FilterCheck do
   end
 
   def args(_), do: %{}
+
+  @doc false
+  # The changeset of a write, whose new values `^atomic_ref(...)` refers to.
+  def changeset(%{subject: %Ash.Changeset{} = changeset}), do: changeset
+  def changeset(_), do: nil
 end

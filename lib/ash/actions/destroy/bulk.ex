@@ -98,6 +98,7 @@ defmodule Ash.Actions.Destroy.Bulk do
           opts
           |> set_strategy(query.resource)
           |> select(query.resource)
+          |> Ash.Actions.Update.Bulk.enforce_min_bulk_strategy(query.resource, action)
 
         opts =
           if opts[:return_notifications?] do
@@ -108,7 +109,8 @@ defmodule Ash.Actions.Destroy.Bulk do
 
         {query, opts} =
           if query.__validated_for_action__ do
-            {query, opts}
+            # The query is already built, so only the options are resolved
+            {query, Ash.Actions.Helpers.set_opts_for_built_query(opts, domain, query)}
           else
             {query, opts} = Ash.Actions.Helpers.set_context_and_get_opts(domain, query, opts)
 
@@ -280,6 +282,9 @@ defmodule Ash.Actions.Destroy.Bulk do
               warn_on_aggregates_loaded_after_destroy(query.resource, action, :atomic, opts)
             end
 
+            atomic_changeset =
+              Ash.Changeset.filter(atomic_changeset, opts[:filter])
+
             {atomic_changeset, opts} =
               Ash.Actions.Helpers.set_context_and_get_opts(domain, atomic_changeset, opts)
 
@@ -359,7 +364,7 @@ defmodule Ash.Actions.Destroy.Bulk do
                         opts
                       )
                     end,
-                    opts[:timeout],
+                    opts[:timeout] || atomic_changeset.timeout,
                     %{
                       type: :bulk_destroy,
                       metadata: %{
@@ -486,7 +491,10 @@ defmodule Ash.Actions.Destroy.Bulk do
         opts
       end
 
-    opts = set_strategy(opts, resource, Keyword.get(opts, :input_was_stream?, true))
+    opts =
+      opts
+      |> set_strategy(resource, Keyword.get(opts, :input_was_stream?, true))
+      |> Ash.Actions.Update.Bulk.enforce_min_bulk_strategy(resource, action)
 
     not_atomic_reason =
       not_atomic_reason ||
@@ -722,6 +730,7 @@ defmodule Ash.Actions.Destroy.Bulk do
              atomic_changeset.action,
              opts
            ),
+         pre_authorization_query <- query,
          {:ok, query} <-
            authorize_bulk_query(query, atomic_changeset, opts),
          {:ok, atomic_changeset, query} <-
@@ -738,6 +747,8 @@ defmodule Ash.Actions.Destroy.Bulk do
              expand?: true,
              source_context: query.context
            ),
+         {:ok, query} <-
+           Ash.Actions.Helpers.Bulk.authorize_related(query, pre_authorization_query, opts),
          {:ok, query} <- Ash.Actions.Read.handle_multitenancy(query),
          {:ok, data_layer_query} <- Ash.Query.data_layer_query(query) do
       destroy_result =
@@ -1409,6 +1420,9 @@ defmodule Ash.Actions.Destroy.Bulk do
     end)
   end
 
+  # The atomic destroy never reads the records it destroys, so a read policy that can only
+  # be decided against them (a runtime check) must forbid it, rather than come back as a
+  # hook on the query that nothing would run. This is what `Ash.Actions.Update.Bulk` does.
   defp authorize_bulk_query(query, atomic_changeset, opts) do
     if opts[:authorize?] && opts[:authorize_query?] && Ash.Actions.Helpers.authorizers?(query) do
       case Ash.can(query, opts[:actor],
@@ -1418,7 +1432,8 @@ defmodule Ash.Actions.Destroy.Bulk do
              filter_with: opts[:authorize_query_with] || opts[:authorize_with] || :filter,
              run_queries?: false,
              maybe_is: false,
-             alter_source?: true
+             alter_source?: true,
+             no_check?: true
            ) do
         {:ok, true} ->
           {:ok, query}
@@ -2688,7 +2703,10 @@ defmodule Ash.Actions.Destroy.Bulk do
         resource |> Ash.Resource.Info.public_attributes() |> Enum.map(& &1.name)
       end
 
+    context = Ash.Actions.Helpers.reload_context(changeset.context)
+
     case Ash.load(records, select,
+           context: context,
            reuse_values?: true,
            domain: domain,
            tenant: opts[:tenant],
@@ -2714,6 +2732,7 @@ defmodule Ash.Actions.Destroy.Bulk do
         Ash.load(
           records,
           load_query,
+          context: context,
           reuse_values?: true,
           lazy?: true,
           tenant: opts[:tenant],

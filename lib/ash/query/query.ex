@@ -593,9 +593,11 @@ defmodule Ash.Query do
             |> sort_input(sorts)
             |> Map.get(:sort)
 
+          count = Enum.count(List.wrap(validated))
+
           new_sort_input_indices =
-            Enum.to_list(0..(Enum.count(List.wrap(validated)) - 1)) ++
-              Enum.map(query.sort_input_indices, &(&1 + 1))
+            Enum.to_list(0..(count - 1)//1) ++
+              Enum.map(query.sort_input_indices, &(&1 + count))
 
           %{query | sort: validated ++ query.sort, sort_input_indices: new_sort_input_indices}
         else
@@ -2105,20 +2107,27 @@ defmodule Ash.Query do
   end
 
   @doc """
-  Adds a load statement to the result of an attribute or calculation.
+  Adds a load statement to the result of an attribute, calculation or aggregate.
 
   Uses `Ash.Type.load/5` to request that the type load nested data.
   """
-  def load_through(query, type, name, load) when type in [:attribute, :calculation] do
+  def load_through(query, type, name, load)
+      when type in [:attribute, :calculation, :aggregate] do
     {attr_type, constraints} =
-      if type == :calculation do
-        calc = Map.get(query.calculations, name)
-        {calc.type, calc.constraints}
-      else
-        attr =
-          Ash.Resource.Info.attribute(query.resource, name)
+      case type do
+        :calculation ->
+          calc = Map.get(query.calculations, name)
+          {calc.type, calc.constraints}
 
-        {attr.type, attr.constraints}
+        :aggregate ->
+          aggregate = Map.get(query.aggregates, name)
+          {aggregate.type, aggregate.constraints}
+
+        :attribute ->
+          attr =
+            Ash.Resource.Info.attribute(query.resource, name)
+
+          {attr.type, attr.constraints}
       end
 
     case Ash.Type.merge_load(
@@ -2164,7 +2173,8 @@ defmodule Ash.Query do
         :error,
         context[:strict_loads?],
         context[:reuse_values?],
-        context[:authorize?]
+        context[:authorize?],
+        context[:authorize_relationships?] || false
       )
     else
       load(left, right)
@@ -2294,6 +2304,9 @@ defmodule Ash.Query do
               )
             end
 
+          aggregate = Ash.Resource.Info.aggregate(query.resource, field) ->
+            load_through_aggregate(query, aggregate, rest, opts)
+
           true ->
             add_error(query, :load, Ash.Error.Query.InvalidLoad.exception(load: field))
         end
@@ -2301,6 +2314,27 @@ defmodule Ash.Query do
       field, query ->
         do_load(query, field, opts)
     end)
+  end
+
+  defp load_through_aggregate(query, aggregate, load_through, opts) do
+    query = do_load(query, aggregate.name, opts)
+
+    case Map.get(query.aggregates, aggregate.name) do
+      %Aggregate{type: type, constraints: constraints} ->
+        if Ash.Type.can_load?(type, constraints) do
+          load_through(query, :aggregate, aggregate.name, load_through)
+        else
+          add_error(
+            query,
+            :load,
+            Ash.Error.Query.InvalidLoad.exception(load: [{aggregate.name, load_through}])
+          )
+        end
+
+      nil ->
+        # `do_load/3` could not add the aggregate and has already added an error
+        query
+    end
   end
 
   defp load_resource_calculation(query, resource_calculation, args, load_through \\ nil) do
@@ -3558,13 +3592,13 @@ defmodule Ash.Query do
       agg_query =
         case agg_query do
           [] ->
-            read_action = Ash.Resource.Info.primary_action!(related, :read).name
+            read_action = read_action || Ash.Resource.Info.primary_action!(related, :read).name
 
             related
             |> for_read(read_action)
 
           options when is_list(options) ->
-            read_action = Ash.Resource.Info.primary_action!(related, :read).name
+            read_action = read_action || Ash.Resource.Info.primary_action!(related, :read).name
 
             related
             |> for_read(read_action)
@@ -4296,8 +4330,10 @@ defmodule Ash.Query do
                 |> sort(sorts)
                 |> Map.get(:sort)
 
+              count = Enum.count(List.wrap(validated))
+
               new_sort_input_indices =
-                Enum.map(query.sort_input_indices, &(&1 + 1))
+                Enum.map(query.sort_input_indices, &(&1 + count))
 
               %{query | sort: validated ++ query.sort, sort_input_indices: new_sort_input_indices}
             else
@@ -4427,8 +4463,12 @@ defmodule Ash.Query do
 
     * `domain` - The domain to use for loading relationships
     * `actor` - The actor for authorization during loading
+    * `authorize?` - Whether to authorize what is loaded. Defaults to what the domain does for a load.
     * `tenant` - The tenant for multitenant operations
     * `parent` - Parent context for nested operations
+
+  The filter, sort and distinct of the query are applied to the records as they are, without
+  authorization. Only what the query loads is authorized.
 
   ## See also
 
@@ -4451,17 +4491,27 @@ defmodule Ash.Query do
              actor: opts[:actor] || query.context[:private][:actor],
              tenant: opts[:tenant] || query.tenant
            ),
-         records <- Sort.runtime_sort(records, query.distinct_sort || query.sort, domain: domain),
-         records <- Sort.runtime_distinct(records, query.distinct, domain: domain),
-         records <- Sort.runtime_sort(records, query.sort, domain: domain),
+         sort_opts = [domain: domain, tenant: opts[:tenant] || query.tenant],
+         records <- Sort.runtime_sort(records, query.distinct_sort || query.sort, sort_opts),
+         records <- Sort.runtime_distinct(records, query.distinct, sort_opts),
+         records <- Sort.runtime_sort(records, query.sort, sort_opts),
          records <- Enum.drop(records, query.offset),
          records <- do_limit(records, query.limit),
-         {:ok, records} <- Ash.load(records, query, domain: domain, reuse_values?: true) do
+         {:ok, records} <- Ash.load(records, query, apply_to_load_opts(opts, domain)) do
       {:ok, records}
     else
       {:error, error} ->
         {:error, Ash.Error.to_ash_error(error)}
     end
+  end
+
+  # The load is given the actor, tenant and `authorize?` of the caller, so that it is
+  # authorized as any other load with these options. An option that was not given is left
+  # out, and the load then takes it from the query.
+  defp apply_to_load_opts(opts, domain) do
+    opts
+    |> Keyword.take([:actor, :tenant, :authorize?])
+    |> Keyword.merge(domain: domain, reuse_values?: true)
   end
 
   defp do_limit(records, nil), do: records
@@ -4543,11 +4593,35 @@ defmodule Ash.Query do
     struct(query, [{key, Map.get(new, key)}])
   end
 
-  @doc "Return the underlying data layer query for an ash query"
+  @doc """
+  Return the underlying data layer query for an ash query
+
+  A query that was authorized can carry checks that have to be run against its results, which
+  is how a policy that cannot be turned into a filter is applied. Such a query is refused with
+  an error, because a data layer query cannot carry those checks. A caller that runs them
+  itself, as the read action does, passes `run_authorize_results?: true`.
+  """
   def data_layer_query(ash_query, opts \\ [])
 
   def data_layer_query(%{errors: errors}, _opts) when errors not in [[], nil] do
     {:error, Ash.Error.to_error_class(errors)}
+  end
+
+  # A query that carries checks to run against its results can only be turned into a data
+  # layer query by a caller that says it runs them. Anything else would act on records that
+  # the checks were to remove.
+  def data_layer_query(%{authorize_results: [_ | _]} = ash_query, opts) do
+    if opts[:run_authorize_results?] do
+      data_layer_query(%{ash_query | authorize_results: []}, opts)
+    else
+      {:error,
+       Ash.Error.Framework.AssumptionFailed.exception(
+         message: """
+         A query for #{inspect(ash_query.resource)} with authorization checks that have to be run \
+         against its results was turned into a data layer query by a caller that does not run them.
+         """
+       )}
+    end
   end
 
   def data_layer_query(%{resource: resource, domain: domain} = ash_query, opts) do
@@ -4679,7 +4753,7 @@ defmodule Ash.Query do
   end
 
   defp combination_queries(query) do
-    base_query = Ash.Query.new(query.resource)
+    base_query = Ash.Query.new(query.resource, domain: query.domain)
 
     Enum.reduce_while(
       query.combination_of,

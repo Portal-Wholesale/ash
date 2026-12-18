@@ -273,7 +273,8 @@ defmodule Ash.Actions.Helpers do
       opts
       |> set_when_ok(:actor, actor, fn l, _r -> l end)
       |> set_when_ok(:tenant, tenant, fn l, _r -> l end)
-      |> set_when_ok(:authorize?, authorize?, fn l, _r -> l end)
+      # `authorize?: nil` is the same as not giving the option
+      |> set_when_ok(:authorize?, authorize?, fn l, r -> if is_nil(l), do: r, else: l end)
       |> set_when_ok(
         :context,
         context,
@@ -330,7 +331,7 @@ defmodule Ash.Actions.Helpers do
           }
         }
         when not is_nil(authorize?) ->
-          Keyword.put_new(opts, :authorize?, authorize?)
+          put_new_authorize?(opts, authorize?)
 
         _ ->
           opts
@@ -443,6 +444,38 @@ defmodule Ash.Actions.Helpers do
     |> add_tracer()
   end
 
+  @doc false
+  # The options of a bulk action that is given a query already built for its read action: the
+  # actor and `authorize?` are the ones the caller gave, and otherwise the ones the query was
+  # built with. The read and the writes of the action are then authorized as one actor, or
+  # not at all for a query that was built with `authorize?: false`.
+  #
+  # A caller that gives an actor does not take `authorize?: false` from the query, so that a
+  # call with an actor is never left without authorization by the query it is given. `false`
+  # is also what a domain that authorizes when requested records on every query that is built
+  # without an actor.
+  def set_opts_for_built_query(opts, domain, query) do
+    private = query.context[:private] || %{}
+    actor_given? = Keyword.has_key?(opts, :actor)
+
+    opts =
+      if Map.has_key?(private, :actor) do
+        Keyword.put_new(opts, :actor, private.actor)
+      else
+        opts
+      end
+
+    opts =
+      if is_nil(opts[:authorize?]) &&
+           (private[:authorize?] == true || (private[:authorize?] == false && !actor_given?)) do
+        Keyword.put(opts, :authorize?, private.authorize?)
+      else
+        opts
+      end
+
+    set_opts(opts, domain, query)
+  end
+
   def add_context(query_or_changeset, opts) do
     private_context = Map.new(Keyword.take(opts, [:actor, :authorize?, :tracer]))
 
@@ -493,7 +526,9 @@ defmodule Ash.Actions.Helpers do
   defp resolve_query_as_of(_query, :now), do: DateTime.utc_now()
 
   defp resolve_query_as_of(query, nil) do
-    if Ash.Resource.Info.temporal?(query.resource), do: DateTime.utc_now()
+    if Ash.Resource.Info.temporal?(query.resource) do
+      query.context[:private][:temporal_now] || DateTime.utc_now()
+    end
   end
 
   # Anything else is passed through, so the read refuses what names no instant by name.
@@ -522,6 +557,15 @@ defmodule Ash.Actions.Helpers do
   defp skip_requiring_actor?(%{context: %{private: %{require_actor?: false}}}), do: true
   defp skip_requiring_actor?(_), do: false
 
+  # `authorize?: nil` is the same as not giving the option
+  defp put_new_authorize?(opts, authorize?) do
+    if is_nil(opts[:authorize?]) do
+      Keyword.put(opts, :authorize?, authorize?)
+    else
+      opts
+    end
+  end
+
   defp add_authorize?(opts, query_or_changeset, domain) do
     if !domain do
       raise Ash.Error.Framework.AssumptionFailed,
@@ -541,11 +585,11 @@ defmodule Ash.Actions.Helpers do
         end
 
       :by_default ->
-        Keyword.put_new(opts, :authorize?, true)
+        put_new_authorize?(opts, true)
 
       :when_requested ->
         if Keyword.has_key?(opts, :actor) do
-          Keyword.put_new(opts, :authorize?, true)
+          put_new_authorize?(opts, true)
         else
           Keyword.put(opts, :authorize?, opts[:authorize?] || Keyword.has_key?(opts, :actor))
         end
@@ -965,6 +1009,33 @@ defmodule Ash.Actions.Helpers do
 
   def refuse_stream_over_range(_resource, _action, _as_of), do: :ok
 
+  @doc """
+  Returns the context for the reads that reload the records an action wrote.
+
+  The reload is part of the action, so it runs with the action's context: what the
+  caller gave, such as `:shared`, `:data_layer` routing, `:accessing_from` and private
+  flags like `internal?`, and what its changes added. Field policies, preparations and
+  calculations on the reload see the same context as the action, whichever path ran it.
+
+  The only keys left out are the ones a bulk or atomic write keeps for itself: the index
+  and ref of a record in a bulk action, and the data layer's `use_atomic_update_data?`.
+  """
+  @spec reload_context(map() | nil) :: map()
+  def reload_context(nil), do: %{}
+
+  def reload_context(context) when is_map(context) do
+    context
+    |> Map.drop([:bulk_create, :bulk_update, :bulk_destroy])
+    |> drop_write_data_layer_context()
+  end
+
+  defp drop_write_data_layer_context(%{data_layer: data_layer} = context)
+       when is_map(data_layer) do
+    %{context | data_layer: Map.delete(data_layer, :use_atomic_update_data?)}
+  end
+
+  defp drop_write_data_layer_context(context), do: context
+
   def load({:ok, result, instructions}, changeset, domain, opts) do
     notifier_query = notifier_query_for(changeset)
 
@@ -975,7 +1046,7 @@ defmodule Ash.Actions.Helpers do
         changeset.resource
         |> Ash.Query.load(changeset.load)
         |> merge_notifier_calculations(notifier_query)
-        |> Ash.Query.set_context(changeset.context)
+        |> Ash.Query.set_context(reload_context(changeset.context))
         |> select_selected(result)
 
       case Ash.load(result, query, Keyword.put(opts, :domain, domain)) do
@@ -998,7 +1069,7 @@ defmodule Ash.Actions.Helpers do
         changeset.resource
         |> Ash.Query.load(changeset.load)
         |> merge_notifier_calculations(notifier_query)
-        |> Ash.Query.set_context(changeset.context)
+        |> Ash.Query.set_context(reload_context(changeset.context))
         |> select_selected(result)
 
       case Ash.load(result, query, Keyword.put(opts, :domain, domain)) do
@@ -1284,14 +1355,15 @@ defmodule Ash.Actions.Helpers do
   Validates that a changeset has a tenant when required by the resource.
 
   Returns `:ok` if tenant is present or not required, otherwise returns
-  an error tuple with a descriptive message.
+  `{:error, %Ash.Error.Invalid.TenantRequired{}}`.
   """
-  @spec validate_changeset_multitenancy(Ash.Changeset.t()) :: :ok | {:error, String.t()}
+  @spec validate_changeset_multitenancy(Ash.Changeset.t()) ::
+          :ok | {:error, Exception.t()}
   def validate_changeset_multitenancy(changeset) do
     if Ash.Resource.Info.multitenancy_strategy(changeset.resource) &&
          not Ash.Resource.Info.multitenancy_global?(changeset.resource) &&
          is_nil(changeset.tenant) do
-      {:error, "#{inspect(changeset.resource)} changesets require a tenant to be specified"}
+      {:error, Ash.Error.Invalid.TenantRequired.exception(resource: changeset.resource)}
     else
       :ok
     end

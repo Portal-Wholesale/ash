@@ -264,9 +264,9 @@ defmodule Ash.Changeset do
   @typedoc """
   Function type for before transaction hooks.
 
-  Receives a changeset and returns a modified changeset.
+  Receives a changeset and returns a modified changeset or an error.
   """
-  @type before_transaction_fun :: (t -> t)
+  @type before_transaction_fun :: (t -> t | {:error, any})
 
   @typedoc """
   Result type for around action callbacks.
@@ -867,6 +867,7 @@ defmodule Ash.Changeset do
         |> Map.put(:no_atomic_constraints, opts[:no_atomic_constraints] || [])
         |> Map.put(:action_type, action.type)
         |> Map.put(:atomics, opts[:atomics] || [])
+        |> timeout(opts[:timeout])
         |> set_private_arguments_for_action(opts[:private_arguments] || %{})
         |> Ash.Changeset.set_tenant(opts[:tenant])
 
@@ -3563,7 +3564,7 @@ defmodule Ash.Changeset do
          is_nil(changeset.tenant) do
       add_error(
         changeset,
-        "#{inspect(changeset.resource)} changesets require a tenant to be specified"
+        Ash.Error.Invalid.TenantRequired.exception(resource: changeset.resource)
       )
     else
       changeset
@@ -5126,9 +5127,9 @@ defmodule Ash.Changeset do
 
         case result do
           {:error, error} ->
-            {:halt, {:error, error}}
+            {:halt, add_error(changeset, error)}
 
-          changeset ->
+          %__MODULE__{} = changeset ->
             cont =
               if changeset.valid? do
                 :cont
@@ -5137,6 +5138,19 @@ defmodule Ash.Changeset do
               end
 
             {cont, changeset}
+
+          other ->
+            raise Ash.Error.Framework.InvalidReturnType,
+              message: """
+              Invalid return value from before_transaction hook. Expected one of:
+
+              * %Ash.Changeset{}
+              * {:error, error}
+
+              Got:
+
+              #{inspect(other)}
+              """
         end
       end
     )
@@ -5925,6 +5939,8 @@ defmodule Ash.Changeset do
           * `has_one` - an update action on the destination resource
           * `belongs_to` - an update action on the source resource
       * `{:relate, :action_name, :read_action_name}` - Same as the above, but customizes the read action called to search for matches.
+      * `{:relate, :action_name, filter}` - Same as `{:relate, :action_name}`, but applies the provided filter on top of the destination's primary read action when looking up records. The filter can be an expression or a keyword list.
+      * `{:relate, :action_name, filter, join_keys}` - The same filtered lookup form for `many_to_many` relationships, with the provided join keys.
       * `:relate_and_update` - Same as `:relate`, but the remaining parameters from the lookup are passed into the action that is used to change the relationship key
       * `{:relate_and_update, :action_name}` - Same as the above, but customizes the action used. The action should be:
           * `many_to_many` - a create action on the join resource
