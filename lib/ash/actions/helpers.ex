@@ -1018,7 +1018,10 @@ defmodule Ash.Actions.Helpers do
   calculations on the reload see the same context as the action, whichever path ran it.
 
   The only keys left out are the ones a bulk or atomic write keeps for itself: the index
-  and ref of a record in a bulk action, and the data layer's `use_atomic_update_data?`.
+  and ref of a record in a bulk action, the data layer's `use_atomic_update_data?`, and
+  the result a hook gave with `Ash.Changeset.set_result/2` (private `action_result`). A
+  read that carries that result answers it instead of querying, and the reload of a
+  create's loads would then load the same result with the same query without end.
   """
   @spec reload_context(map() | nil) :: map()
   def reload_context(nil), do: %{}
@@ -1027,7 +1030,13 @@ defmodule Ash.Actions.Helpers do
     context
     |> Map.drop([:bulk_create, :bulk_update, :bulk_destroy])
     |> drop_write_data_layer_context()
+    |> drop_action_result()
   end
+
+  defp drop_action_result(%{private: %{action_result: _} = private} = context),
+    do: %{context | private: Map.delete(private, :action_result)}
+
+  defp drop_action_result(context), do: context
 
   defp drop_write_data_layer_context(%{data_layer: data_layer} = context)
        when is_map(data_layer) do
