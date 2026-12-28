@@ -502,6 +502,14 @@ defmodule Ash.Actions.MultitenancyTest do
       attribute :name, :string, public?: true
       attribute :org_id, :uuid, public?: true
     end
+
+    relationships do
+      belongs_to :parent, __MODULE__, public?: true
+    end
+
+    calculations do
+      calculate :parent_name, :string, expr(parent.name), public?: true
+    end
   end
 
   describe "ToTenant and parse_attribute are applied in the correct order" do
@@ -1993,6 +2001,21 @@ defmodule Ash.Actions.MultitenancyTest do
         )
         |> Ash.create!()
 
+      assert record.__metadata__[:tenant] == tenant
+    end
+
+    # The reload that loads a create's fields does not carry the result a
+    # hook set, which its read would answer and load again without end.
+    @tag timeout: 10_000
+    test "create result set, with a calculation loaded", %{tenant: tenant} do
+      record =
+        ManualPost
+        |> Ash.Changeset.for_create(:create_with_result_and_notifications, %{name: "a"},
+          tenant: tenant
+        )
+        |> Ash.create!(load: [:parent_name])
+
+      assert record.parent_name == nil
       assert record.__metadata__[:tenant] == tenant
     end
 
